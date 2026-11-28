@@ -8,13 +8,11 @@ from email.mime.multipart import MIMEMultipart
 from urllib.parse import urlparse, unquote
 import pg8000.dbapi
 from flask import Flask, render_template, request, jsonify, session
-from flask_compress import Compress
 from werkzeug.security import generate_password_hash, check_password_hash
 from werkzeug.utils import secure_filename
 from supabase import create_client
 
 app = Flask(__name__)
-Compress(app)
 app.secret_key = os.environ.get("SECRET_KEY", "the-harbor-share-your-walk-secret-2026")
 app.config["SEND_FILE_MAX_AGE_DEFAULT"] = 86400
 
