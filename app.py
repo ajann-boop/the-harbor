@@ -383,22 +383,22 @@ def register_send_code():
                         (username, first_name, last_name, caregiver_role, email, password_hash, verification_code, email_verified)
                         VALUES (%s, %s, %s, %s, %s, %s, %s, FALSE);
                     """, (username, first_name, last_name, caregiver_role, email, pw_hash, code))
-
         sent, err_detail = send_harbor_email(
-         email,
-         "The Harbor — Your 6-Digit Confirmation Code",
-         f"<p>Hi {first_name},</p><p>Your confirmation code for <strong>The Harbor</strong> is:</p>"
-         f"<h2 style='letter-spacing:4px; color:#0d9488;'>{code}</h2>"
-         f"<p>Enter this code on the registration screen to complete your application.</p>"
-     )
+            email,
+            "The Harbor — Your 6-Digit Confirmation Code",
+            f"<p>Hi {first_name},</p><p>Your confirmation code for <strong>The Harbor</strong> is:</p>"
+            f"<h2 style='letter-spacing:4px; color:#0d9488;'>{code}</h2>"
+            f"<p>Enter this code on the registration screen to complete your application.</p>"
+        )
         if not sent:
-        return jsonify({"ok": False, "error": f"Could not send confirmation email: {err_detail}"}), 500
+            return jsonify({"ok": False, "error": f"Could not send confirmation email: {err_detail}"}), 500
 
         return jsonify({"ok": True, "message": f"6-digit confirmation code sent to {email}!"})
-        except Exception as e:
+    except Exception as e:
         return jsonify({"ok": False, "error": str(e)}), 500
     finally:
         conn.close()
+
 
 
 @app.route("/api/register/verify", methods=["POST"])
