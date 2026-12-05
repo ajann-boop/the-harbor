@@ -1112,16 +1112,16 @@ body.stationary-page .members-anchor-btn {
                 </button>
             </div>
 
-            <div class="twin-buttons">
-                <button type="button" class="twin-btn-pill-rich pill-member-stack" onclick="switchView('becomeMemberView')">
-                    <span class="pill-top-label">🤝 Become a Member</span>
-                    <span class="neon-click-wrap"><span class="neon-click-flash">CLICK</span><span class="neon-here-pulse">HERE</span></span>
-                </button>
-                <button type="button" class="twin-btn-pill-rich pill-member-stack" onclick="switchView('donorVisitorView')">
-                    <span class="pill-top-label">❤️ Guests &amp; Contributors</span>
-                    <span class="neon-click-wrap"><span class="neon-click-flash">CLICK</span><span class="neon-here-pulse">HERE</span></span>
-                </button>
-            </div>
+           <div class="twin-buttons" style="grid-template-columns: 1fr; max-width: 440px; gap: 10px;">
+             <button type="button" class="twin-btn-pill-rich pill-member-stack" style="border-color: #5eead4;" onclick="switchView('becomeMemberView')">
+                 <span class="pill-top-label">🤝 Become a Member <span style="color: #86efac;">(100% Free)</span></span>
+                 <span class="neon-click-wrap"><span class="neon-click-flash">JOIN</span><span class="neon-here-pulse">HERE</span></span>
+             </button>
+             <button type="button" class="twin-btn-pill-rich pill-member-stack" style="padding: 9px 14px; opacity: 0.92;" onclick="switchView('donorVisitorView')">
+                 <span class="pill-top-label">🧭 Guest Tour &amp; Community Info</span>
+                 <span style="font-size: 0.74rem; color: #cbd5e1; font-weight: 700;">Learn about our mission or ways to help</span>
+             </button>
+         </div>
         </div>
 
         <!-- LEARN MORE PAGE (Read Instead + Separate Virtual Tour + Reason Behind Mission) -->
@@ -3429,20 +3429,26 @@ body.stationary-page .members-anchor-btn {
             const email = document.getElementById('regEmailInput').value.trim();
             const password = document.getElementById('regPasswordInput').value;
 
-            try {
-                const res = await fetch('/api/register/send-code', {
-                    method: 'POST',
-                    headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify({ username, first_name: firstName, last_name: lastName, caregiver_role: roleVal, email, password })
-                });
-                const data = await res.json();
-                if (!res.ok || !data.ok) { alert(data.error || 'Could not send confirmation code.'); return; }
-                pendingRegEmail = email;
-                alert(data.message);
-                document.getElementById('verificationStep1').style.display = 'none';
-                document.getElementById('verificationStep2').style.display = 'block';
-            } catch (err) { alert('Network error sending confirmation code.'); }
-        }
+           try {
+             const res = await fetch('/api/register/send-code', {
+                 method: 'POST',
+                 headers: { 'Content-Type': 'application/json' },
+                 body: JSON.stringify({ username, first_name: firstName, last_name: lastName, caregiver_role: roleVal, email, password })
+             });
+             const rawText = await res.text();
+             let data = {};
+             try { data = JSON.parse(rawText); } catch (_) {}
+             if (!res.ok || !data.ok) {
+                 alert(data.error || `Server error (${res.status}): ${rawText.slice(0, 140)}`);
+                 return;
+             }
+             pendingRegEmail = email;
+             alert(data.message);
+             document.getElementById('verificationStep1').style.display = 'none';
+             document.getElementById('verificationStep2').style.display = 'block';
+         } catch (err) {
+             alert('Network error sending confirmation code: ' + (err.message || err));
+         }
 
         async function submitJoinStep2ForApproval() {
             const code = document.getElementById('regVerifyCodeInput').value.trim();
