@@ -186,7 +186,6 @@ init_db()
 
 def send_harbor_email(to_email, subject, html_body):
     import re
-    import urllib.request
     import json
 
     plain_text = re.sub(r"<[^>]+>", " ", html_body)
@@ -194,61 +193,69 @@ def send_harbor_email(to_email, subject, html_body):
 
     resend_key = os.environ.get("RESEND_API_KEY", "").strip()
     if resend_key:
+        from_addr = os.environ.get("RESEND_FROM", "The Harbor <noreply@shareyourwalk.com>").strip()
+        payload = json.dumps({
+            "from": from_addr,
+            "to": [to_email],
+            "subject": subject,
+            "html": html_body,
+            "text": plain_text,
+        })
+        headers = {
+            "Authorization": f"Bearer {resend_key}",
+            "Content-Type": "application/json",
+            "User-Agent": "TheHarbor/1.0 (+https://shareyourwalk.com)",
+        }
+
+        # 1. Cloudflare Workers / Pyodide native HTTP bridge
         try:
-            from_addr = os.environ.get("RESEND_FROM", "The Harbor <onboarding@resend.dev>")
-            payload = json.dumps({
-                "from": from_addr,
-                "to": [to_email],
-                "subject": subject,
-                "html": html_body,
-                "text": plain_text,
-            }).encode("utf-8")
+            import asyncio
+            from pyodide.http import pyfetch
+
+            async def _cf_send():
+                resp = await pyfetch(
+                    "https://api.resend.com/emails",
+                    method="POST",
+                    headers=headers,
+                    body=payload,
+                )
+                text = await resp.string()
+                return resp.status, text
+
+            try:
+                loop = asyncio.get_event_loop()
+            except RuntimeError:
+                loop = asyncio.new_event_loop()
+                asyncio.set_event_loop(loop)
+
+            status, resp_text = loop.run_until_complete(_cf_send())
+            if 200 <= status < 300:
+                return True, None
+            print(f"Resend API error ({status}): {resp_text}")
+            return False, f"Resend ({status}): {resp_text}"
+        except ImportError:
+            pass
+        except Exception as e:
+            print("Pyodide pyfetch Resend error:", e)
+            return False, str(e)
+
+        # 2. Fallback for standard Python environments
+        try:
+            import urllib.request
             req = urllib.request.Request(
                 "https://api.resend.com/emails",
-                data=payload,
-                headers={
-                    "Authorization": f"Bearer {resend_key}",
-                    "Content-Type": "application/json",
-                    "User-Agent": "TheHarbor/1.0 (+https://www.shareyourwalk.com)",
-                },
+                data=payload.encode("utf-8"),
+                headers=headers,
                 method="POST",
             )
             with urllib.request.urlopen(req, timeout=10) as resp:
                 if 200 <= resp.status < 300:
-                    return True
+                    return True, None
         except Exception as e:
-            print("Resend HTTPS email error:", e)
+            print("Resend urllib error:", e)
+            return False, str(e)
 
-    if not SMTP_APP_PASSWORD:
-        print(f"[DEV EMAIL] Missing MAIL_APP_PASSWORD / SMTP_APP_PASSWORD for To: {to_email} | Subject: {subject}")
-        return False
-
-    msg = MIMEMultipart("alternative")
-    msg["Subject"] = subject
-    msg["From"] = f"The Harbor <{SMTP_EMAIL}>"
-    msg["To"] = to_email
-    msg.attach(MIMEText(plain_text, "plain"))
-    msg.attach(MIMEText(html_body, "html"))
-
-    for mode, port in [("SSL", 465), ("STARTTLS", 587)]:
-        try:
-            if mode == "SSL":
-                with smtplib.SMTP_SSL("smtp.gmail.com", port, timeout=8) as server:
-                    server.login(SMTP_EMAIL, SMTP_APP_PASSWORD)
-                    server.sendmail(SMTP_EMAIL, to_email, msg.as_string())
-            else:
-                with smtplib.SMTP("smtp.gmail.com", port, timeout=8) as server:
-                    server.ehlo()
-                    server.starttls()
-                    server.ehlo()
-                    server.login(SMTP_EMAIL, SMTP_APP_PASSWORD)
-                    server.sendmail(SMTP_EMAIL, to_email, msg.as_string())
-            return True
-        except Exception as e:
-            print(f"SMTP ({mode}:{port}) email error:", e)
-
-    return False
-
+    return False, "RESEND_API_KEY is not configured in Cloudflare environment variables."
 
 def get_mosaic_images():
     mosaic_dir = os.path.join(app.static_folder, "images", "mosaic")
@@ -377,15 +384,15 @@ def register_send_code():
                         VALUES (%s, %s, %s, %s, %s, %s, %s, FALSE);
                     """, (username, first_name, last_name, caregiver_role, email, pw_hash, code))
 
-        sent = send_harbor_email(
-            email,
-            "The Harbor — Your 6-Digit Confirmation Code",
-            f"<p>Hi {first_name},</p><p>Your confirmation code for <strong>The Harbor</strong> is:</p>"
-            f"<h2 style='letter-spacing:4px; color:#0d9488;'>{code}</h2>"
-            f"<p>Enter this code on the registration screen to complete your application.</p>"
-        )
-        if not sent:
-            return jsonify({"ok": False, "error": "Could not send confirmation email. Check MAIL_USERNAME and MAIL_APP_PASSWORD in Render environment settings."}), 500
+        sent, err_detail = send_harbor_email(
+         email,
+         "The Harbor — Your 6-Digit Confirmation Code",
+         f"<p>Hi {first_name},</p><p>Your confirmation code for <strong>The Harbor</strong> is:</p>"
+         f"<h2 style='letter-spacing:4px; color:#0d9488;'>{code}</h2>"
+         f"<p>Enter this code on the registration screen to complete your application.</p>"
+     )
+     if not sent:
+         return jsonify({"ok": False, "error": f"Could not send confirmation email: {err_detail}"}), 500
 
         return jsonify({"ok": True, "message": f"6-digit confirmation code sent to {email}!"})
     except Exception as e:
