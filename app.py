@@ -555,7 +555,7 @@ def api_change_password():
                     return jsonify({"ok": False, "error": "Current password is incorrect."}), 400
                 cur.execute(
                     "UPDATE harbor_members SET password_hash = %s WHERE id = %s;",
-                    (generate_password_hash(new_pw), member_id)
+                  (generate_password_hash(new_pw, method="pbkdf2:sha256"), member_id)
                 )
         return jsonify({"ok": True, "message": "Password updated successfully!"})
     finally:
