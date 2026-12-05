@@ -348,7 +348,7 @@ def register_send_code():
         return jsonify({"ok": False, "error": "Please complete all required fields (password 8+ characters)."}), 400
 
     code = f"{random.randint(100000, 999999)}"
-    pw_hash = generate_password_hash(password)
+    pw_hash = generate_password_hash(password, method="pbkdf2:sha256")
 
     init_db()
     conn = get_db_connection()
