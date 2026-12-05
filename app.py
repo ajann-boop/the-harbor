@@ -391,11 +391,11 @@ def register_send_code():
          f"<h2 style='letter-spacing:4px; color:#0d9488;'>{code}</h2>"
          f"<p>Enter this code on the registration screen to complete your application.</p>"
      )
-     if not sent:
-         return jsonify({"ok": False, "error": f"Could not send confirmation email: {err_detail}"}), 500
+        if not sent:
+        return jsonify({"ok": False, "error": f"Could not send confirmation email: {err_detail}"}), 500
 
         return jsonify({"ok": True, "message": f"6-digit confirmation code sent to {email}!"})
-    except Exception as e:
+        except Exception as e:
         return jsonify({"ok": False, "error": str(e)}), 500
     finally:
         conn.close()
