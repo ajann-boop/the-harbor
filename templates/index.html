@@ -3446,9 +3446,10 @@ body.stationary-page .members-anchor-btn {
              alert(data.message);
              document.getElementById('verificationStep1').style.display = 'none';
              document.getElementById('verificationStep2').style.display = 'block';
-         } catch (err) {
+        } catch (err) {
              alert('Network error sending confirmation code: ' + (err.message || err));
          }
+        }
 
         async function submitJoinStep2ForApproval() {
             const code = document.getElementById('regVerifyCodeInput').value.trim();
