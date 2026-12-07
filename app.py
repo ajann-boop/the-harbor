@@ -355,10 +355,15 @@ def register_send_code():
         return jsonify({"ok": False, "error": "Please complete all required fields (password 8+ characters)."}), 400
 
     code = f"{random.randint(100000, 999999)}"
-    pw_hash = generate_password_hash(password, method="pbkdf2:sha256")
-
     conn = None
     try:
+        import hashlib
+        import secrets
+
+        salt = secrets.token_hex(16)
+        digest = hashlib.sha256(f"{salt}:{password}".encode("utf-8")).hexdigest()
+        pw_hash = f"sha256${salt}${digest}"
+
         init_db()
         conn = get_db_connection()
         if not conn:
