@@ -341,48 +341,62 @@ def index():
 
 # ---------------- REGISTRATION & LOGIN ---------------- #
 
-@app.route("/api/register/send-code", methods=["POST"])
-def register_send_code():
-    data = request.get_json(silent=True) or {}
-    username = (data.get("username") or "").strip()
-    first_name = (data.get("first_name") or "").strip()
-    last_name = (data.get("last_name") or "").strip()
-    caregiver_role = (data.get("caregiver_role") or "").strip()
-    email = (data.get("email") or "").strip().lower()
-    password = data.get("password") or ""
+  async function submitJoinStep1() {
+            const agreeChoice = document.querySelector('input[name="judgmentAgreeChoice"]:checked');
+            if (!agreeChoice || agreeChoice.value !== 'agree') {
+                alert('Please select "I do agree" to uphold our judgment-free community standard.');
+                return;
+            }
+            if (!document.getElementById('notRobotCheck').checked) {
+                alert('Please check the "I\'m not a robot" verification box.');
+                return;
+            }
+            const username = document.getElementById('regUsername').value.trim();
+            const firstName = document.getElementById('regFirstName').value.trim();
+            const lastName = document.getElementById('regLastName').value.trim();
+            const roleVal = document.getElementById('regRoleSelect').value;
+            const email = document.getElementById('regEmailInput').value.trim();
+            const password = document.getElementById('regPasswordInput').value;
 
-    if not first_name or not last_name or not email or len(password) < 8:
-        return jsonify({"ok": False, "error": "Please complete all required fields (password 8+ characters)."}), 400
+            try {
+                const res = await fetch('/api/register/send-code', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ username, first_name: firstName, last_name: lastName, caregiver_role: roleVal, email, password })
+                });
+                const rawText = await res.text();
+                let data = {};
+                try { data = JSON.parse(rawText); } catch (_) {}
+                if (!res.ok || !data.ok) {
+                    alert(data.error || `Server error (${res.status}): ${rawText.slice(0, 140)}`);
+                    return;
+                }
+                pendingRegEmail = email;
+                alert(data.message);
+                document.getElementById('verificationStep1').style.display = 'none';
+                document.getElementById('verificationStep2').style.display = 'block';
+            } catch (err) {
+                alert('Network error sending confirmation code: ' + (err.message || err));
+            }
+        }
 
-    code = f"{random.randint(100000, 999999)}"
-    pw_hash = generate_password_hash(password, method="pbkdf2:sha256")
-
-    init_db()
-    conn = get_db_connection()
-    if not conn:
-        return jsonify({"ok": False, "error": "Database connection unavailable."}), 500
-
-    try:
-        with conn:
-            with conn.cursor() as cur:
-                cur.execute("SELECT id, is_approved FROM harbor_members WHERE email = %s;", (email,))
-                existing = cur.fetchone()
-                if existing and existing.get("is_approved"):
-                    return jsonify({"ok": False, "error": "An approved account already exists for that email."}), 400
-
-                if existing:
-                    cur.execute("""
-                        UPDATE harbor_members
-                        SET username = %s, first_name = %s, last_name = %s,
-                            caregiver_role = %s, password_hash = %s, verification_code = %s, email_verified = FALSE
-                        WHERE email = %s;
-                    """, (username, first_name, last_name, caregiver_role, pw_hash, code, email))
-                else:
-                    cur.execute("""
-                        INSERT INTO harbor_members
-                        (username, first_name, last_name, caregiver_role, email, password_hash, verification_code, email_verified)
-                        VALUES (%s, %s, %s, %s, %s, %s, %s, FALSE);
-                    """, (username, first_name, last_name, caregiver_role, email, pw_hash, code))
+        async function submitJoinStep2ForApproval() {
+            const code = document.getElementById('regVerifyCodeInput').value.trim();
+            const bio = document.getElementById('regBioNoteInput').value.trim();
+            if (!code || code.length < 6) { alert('Please enter the 6-digit confirmation code from your email.'); return; }
+            try {
+                const res = await fetch('/api/register/verify', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ email: pendingRegEmail, code, bio })
+                });
+                const data = await res.json();
+                if (!res.ok || !data.ok) { alert(data.error || 'Verification failed.'); return; }
+                extractYouthProfilesFromBio(bio);
+                document.getElementById('verificationStep2').style.display = 'none';
+                document.getElementById('verificationStep3Pending').style.display = 'block';
+            } catch (err) { alert('Network error verifying email.'); }
+        }
         sent, err_detail = send_harbor_email(
             email,
             "The Harbor — Your 6-Digit Confirmation Code",
