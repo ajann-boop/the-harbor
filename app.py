@@ -24,7 +24,6 @@ ADMIN_PIN_PRIMARY = os.environ.get("ADMIN_PIN_PRIMARY", "0722")
 ADMIN_PIN_SECONDARY = os.environ.get("ADMIN_PIN_SECONDARY", "1990")
 ADMIN_OWNER_PINS = {"0722", "1990", ADMIN_PIN_PRIMARY}
 
-
 UPLOAD_CONTEST_DIR = os.path.join("static", "uploads", "contest")
 os.makedirs(UPLOAD_CONTEST_DIR, exist_ok=True)
 SUPABASE_URL = os.environ.get("SUPABASE_URL")
