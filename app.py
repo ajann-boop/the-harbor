@@ -33,10 +33,10 @@ supabase_client = create_client(SUPABASE_URL, SUPABASE_KEY) if SUPABASE_URL and 
 def get_db_connection():
     db_url = (os.environ.get("DATABASE_URL") or DATABASE_URL or "").strip()
     if not db_url:
-        raise RuntimeError("DATABASE_URL environment variable is not set.")
+        return None
     parsed = urlparse(db_url)
     try:
-        conn = pg8000.dbapi.connect(
+        return pg8000.dbapi.connect(
             user=unquote(parsed.username or ""),
             password=unquote(parsed.password or ""),
             host=parsed.hostname,
@@ -44,7 +44,6 @@ def get_db_connection():
             database=(parsed.path or "/postgres").lstrip("/"),
             ssl_context=True,
         )
-        return conn
     except Exception as exc:
         raise RuntimeError(f"PostgreSQL connection failed: {exc}") from exc
 
