@@ -3412,7 +3412,7 @@ body.stationary-page .members-anchor-btn {
     <script>
         let pendingRegEmail = "";
 
-        async function submitJoinStep1() {
+       async function submitJoinStep1() {
             const agreeChoice = document.querySelector('input[name="judgmentAgreeChoice"]:checked');
             if (!agreeChoice || agreeChoice.value !== 'agree') {
                 alert('Please select "I do agree" to uphold our judgment-free community standard.');
@@ -3429,26 +3429,27 @@ body.stationary-page .members-anchor-btn {
             const email = document.getElementById('regEmailInput').value.trim();
             const password = document.getElementById('regPasswordInput').value;
 
-           try {
-             const res = await fetch('/api/register/send-code', {
-                 method: 'POST',
-                 headers: { 'Content-Type': 'application/json' },
-                 body: JSON.stringify({ username, first_name: firstName, last_name: lastName, caregiver_role: roleVal, email, password })
-             });
-             const rawText = await res.text();
-             let data = {};
-             try { data = JSON.parse(rawText); } catch (_) {}
-             if (!res.ok || !data.ok) {
-                 alert(data.error || `Server error (${res.status}): ${rawText.slice(0, 140)}`);
-                 return;
-             }
-             pendingRegEmail = email;
-             alert(data.message);
-             document.getElementById('verificationStep1').style.display = 'none';
-             document.getElementById('verificationStep2').style.display = 'block';
-         } catch (err) {
-             alert('Network error sending confirmation code: ' + (err.message || err));
-         }
+            try {
+                const res = await fetch('/api/register/send-code', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ username, first_name: firstName, last_name: lastName, caregiver_role: roleVal, email, password })
+                });
+                const rawText = await res.text();
+                let data = {};
+                try { data = JSON.parse(rawText); } catch (_) {}
+                if (!res.ok || !data.ok) {
+                    alert(data.error || `Server error (${res.status}): ${rawText.slice(0, 140)}`);
+                    return;
+                }
+                pendingRegEmail = email;
+                alert(data.message);
+                document.getElementById('verificationStep1').style.display = 'none';
+                document.getElementById('verificationStep2').style.display = 'block';
+            } catch (err) {
+                alert('Network error sending confirmation code: ' + (err.message || err));
+            }
+        }
 
         async function submitJoinStep2ForApproval() {
             const code = document.getElementById('regVerifyCodeInput').value.trim();
@@ -3467,7 +3468,6 @@ body.stationary-page .members-anchor-btn {
                 document.getElementById('verificationStep3Pending').style.display = 'block';
             } catch (err) { alert('Network error verifying email.'); }
         }
-
         function openChangePwModal() {
             const modal = document.getElementById('changePwModal');
             document.getElementById('curPwInput').value = '';
