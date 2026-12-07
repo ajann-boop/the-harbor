@@ -20,7 +20,9 @@ DATABASE_URL = os.environ.get("DATABASE_URL")
 SMTP_EMAIL = os.environ.get("SMTP_EMAIL") or os.environ.get("MAIL_USERNAME") or "theharborshareyourwalk@gmail.com"
 SMTP_APP_PASSWORD = os.environ.get("SMTP_APP_PASSWORD") or os.environ.get("MAIL_APP_PASSWORD") or ""
 ADMIN_EMAIL = os.environ.get("ADMIN_EMAIL", "theharborshareyourwalk@gmail.com")
-ADMIN_PIN = os.environ.get("ADMIN_PIN", "0722")
+ADMIN_PIN_PRIMARY = os.environ.get("ADMIN_PIN_PRIMARY", "0722")
+ADMIN_PIN_SECONDARY = os.environ.get("ADMIN_PIN_SECONDARY", "1990")
+ADMIN_OWNER_PINS = {"0722", "1990", ADMIN_PIN_PRIMARY}
 
 
 UPLOAD_CONTEST_DIR = os.path.join("static", "uploads", "contest")
