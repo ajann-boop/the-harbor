@@ -422,11 +422,12 @@ def register_verify():
     code = (data.get("code") or "").strip()
     bio = (data.get("bio") or "").strip()
 
-    conn = get_db_connection()
-    if not conn:
-        return jsonify({"ok": False, "error": "Database connection unavailable."}), 500
-
+    conn = None
     try:
+        conn = get_db_connection()
+        if not conn:
+            return jsonify({"ok": False, "error": "Database connection unavailable."}), 500
+
         with conn:
             with conn.cursor() as cur:
                 cur.execute("SELECT * FROM harbor_members WHERE email = %s;", (email,))
@@ -454,9 +455,9 @@ def register_verify():
     except Exception as e:
         return jsonify({"ok": False, "error": str(e)}), 500
     finally:
-        conn.close()
-
-
+        if conn:
+            conn.close()
+            
 @app.route("/api/login", methods=["POST"])
 def api_login():
     data = request.get_json(silent=True) or {}
