@@ -341,62 +341,7 @@ def index():
 
 # ---------------- REGISTRATION & LOGIN ---------------- #
 
-  async function submitJoinStep1() {
-            const agreeChoice = document.querySelector('input[name="judgmentAgreeChoice"]:checked');
-            if (!agreeChoice || agreeChoice.value !== 'agree') {
-                alert('Please select "I do agree" to uphold our judgment-free community standard.');
-                return;
-            }
-            if (!document.getElementById('notRobotCheck').checked) {
-                alert('Please check the "I\'m not a robot" verification box.');
-                return;
-            }
-            const username = document.getElementById('regUsername').value.trim();
-            const firstName = document.getElementById('regFirstName').value.trim();
-            const lastName = document.getElementById('regLastName').value.trim();
-            const roleVal = document.getElementById('regRoleSelect').value;
-            const email = document.getElementById('regEmailInput').value.trim();
-            const password = document.getElementById('regPasswordInput').value;
-
-            try {
-                const res = await fetch('/api/register/send-code', {
-                    method: 'POST',
-                    headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify({ username, first_name: firstName, last_name: lastName, caregiver_role: roleVal, email, password })
-                });
-                const rawText = await res.text();
-                let data = {};
-                try { data = JSON.parse(rawText); } catch (_) {}
-                if (!res.ok || !data.ok) {
-                    alert(data.error || `Server error (${res.status}): ${rawText.slice(0, 140)}`);
-                    return;
-                }
-                pendingRegEmail = email;
-                alert(data.message);
-                document.getElementById('verificationStep1').style.display = 'none';
-                document.getElementById('verificationStep2').style.display = 'block';
-            } catch (err) {
-                alert('Network error sending confirmation code: ' + (err.message || err));
-            }
-        }
-
-        async function submitJoinStep2ForApproval() {
-            const code = document.getElementById('regVerifyCodeInput').value.trim();
-            const bio = document.getElementById('regBioNoteInput').value.trim();
-            if (!code || code.length < 6) { alert('Please enter the 6-digit confirmation code from your email.'); return; }
-            try {
-                const res = await fetch('/api/register/verify', {
-                    method: 'POST',
-                    headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify({ email: pendingRegEmail, code, bio })
-                });
-                const data = await res.json();
-                if (!res.ok || !data.ok) { alert(data.error || 'Verification failed.'); return; }
-                extractYouthProfilesFromBio(bio);
-                document.getElementById('verificationStep2').style.display = 'none';
-                document.getElementById('verificationStep3Pending').style.display = 'block';
-            } catch (err) { alert('Network error verifying email.'); }
-        }
+  
         sent, err_detail = send_harbor_email(
             email,
             "The Harbor — Your 6-Digit Confirmation Code",
