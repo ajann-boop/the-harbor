@@ -33,8 +33,7 @@ supabase_client = create_client(SUPABASE_URL, SUPABASE_KEY) if SUPABASE_URL and 
 def get_db_connection():
     db_url = (os.environ.get("DATABASE_URL") or DATABASE_URL or "").strip()
     if not db_url:
-        env_keys = sorted(k for k in os.environ.keys() if "URL" in k or "KEY" in k or "MAIL" in k or "RESEND" in k or "SUPABASE" in k or "ADMIN" in k)
-        raise RuntimeError(f"DATABASE_URL missing at runtime. Matching os.environ keys: {env_keys}")
+        return None
     parsed = urlparse(db_url)
     try:
         return pg8000.dbapi.connect(
@@ -183,11 +182,14 @@ def init_db():
     except Exception as e:
         print("DB init warning:", e)
     finally:
-        conn.close()
+        if conn is not None:
+            conn.close()
 
 
-init_db()
-
+try:
+    init_db()
+except Exception as e:
+    print("DB init skipped:", e)
 
 def send_harbor_email(to_email, subject, html_body):
     import re
