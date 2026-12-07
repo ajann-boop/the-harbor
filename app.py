@@ -31,17 +31,22 @@ SUPABASE_KEY = os.environ.get("SUPABASE_KEY")
 supabase_client = create_client(SUPABASE_URL, SUPABASE_KEY) if SUPABASE_URL and SUPABASE_KEY else None
 
 def get_db_connection():
-    if not DATABASE_URL:
-        return None
-    parsed = urlparse(DATABASE_URL)
-    conn = pg8000.dbapi.connect(
-        user=unquote(parsed.username or ""),
-        password=unquote(parsed.password or ""),
-        host=parsed.hostname,
-        port=parsed.port or 5432,
-        database=(parsed.path or "/postgres").lstrip("/"),
-        ssl_context=True,
-    )
+    db_url = (os.environ.get("DATABASE_URL") or DATABASE_URL or "").strip()
+    if not db_url:
+        raise RuntimeError("DATABASE_URL environment variable is not set.")
+    parsed = urlparse(db_url)
+    try:
+        conn = pg8000.dbapi.connect(
+            user=unquote(parsed.username or ""),
+            password=unquote(parsed.password or ""),
+            host=parsed.hostname,
+            port=parsed.port or 5432,
+            database=(parsed.path or "/postgres").lstrip("/"),
+            ssl_context=True,
+        )
+        return conn
+    except Exception as exc:
+        raise RuntimeError(f"PostgreSQL connection failed: {exc}") from exc
 
     class DictCursor:
         def __init__(self, cursor):
