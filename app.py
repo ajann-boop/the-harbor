@@ -33,7 +33,8 @@ supabase_client = create_client(SUPABASE_URL, SUPABASE_KEY) if SUPABASE_URL and 
 def get_db_connection():
     db_url = (os.environ.get("DATABASE_URL") or DATABASE_URL or "").strip()
     if not db_url:
-        return None
+        env_keys = sorted(k for k in os.environ.keys() if "URL" in k or "KEY" in k or "MAIL" in k or "RESEND" in k or "SUPABASE" in k or "ADMIN" in k)
+        raise RuntimeError(f"DATABASE_URL missing at runtime. Matching os.environ keys: {env_keys}")
     parsed = urlparse(db_url)
     try:
         return pg8000.dbapi.connect(
@@ -46,7 +47,7 @@ def get_db_connection():
         )
     except Exception as exc:
         raise RuntimeError(f"PostgreSQL connection failed: {exc}") from exc
-
+        
     class DictCursor:
         def __init__(self, cursor):
             self._cursor = cursor
