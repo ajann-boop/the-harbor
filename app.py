@@ -36,7 +36,7 @@ def get_db_connection():
         return None
     parsed = urlparse(db_url)
     try:
-        return pg8000.dbapi.connect(
+        raw_conn = pg8000.dbapi.connect(
             user=unquote(parsed.username or ""),
             password=unquote(parsed.password or ""),
             host=parsed.hostname,
@@ -46,7 +46,7 @@ def get_db_connection():
         )
     except Exception as exc:
         raise RuntimeError(f"PostgreSQL connection failed: {exc}") from exc
-        
+
     class DictCursor:
         def __init__(self, cursor):
             self._cursor = cursor
@@ -80,8 +80,8 @@ def get_db_connection():
             return getattr(self._cursor, name)
 
     class DictConnection:
-        def __init__(self, raw_conn):
-            self._conn = raw_conn
+        def __init__(self, conn):
+            self._conn = conn
 
         def __enter__(self):
             return self
@@ -98,7 +98,7 @@ def get_db_connection():
         def __getattr__(self, name):
             return getattr(self._conn, name)
 
-    return DictConnection(conn)
+    return DictConnection(raw_conn)
 
 def init_db():
     conn = get_db_connection()
