@@ -1,16 +1,16 @@
+import datetime
+import hashlib
+import json
 import os
 import random
-import smtplib
-import datetime
-from email.mime.text import MIMEText
-from email.mime.multipart import MIMEMultipart
+import secrets
+import urllib.parse
+import urllib.request
 
-from urllib.parse import urlparse, unquote
-import pg8000.dbapi
-from flask import Flask, render_template, request, jsonify, session
-from werkzeug.security import generate_password_hash, check_password_hash
-from werkzeug.utils import secure_filename
+from flask import Flask, jsonify, render_template, request, session
 from supabase import create_client
+from werkzeug.security import check_password_hash, generate_password_hash
+from werkzeug.utils import secure_filename
 
 app = Flask(__name__)
 app.secret_key = os.environ.get("SECRET_KEY", "the-harbor-share-your-walk-secret-2026")
@@ -26,174 +26,91 @@ ADMIN_OWNER_PINS = {"0722", "1990", ADMIN_PIN_PRIMARY}
 
 UPLOAD_CONTEST_DIR = os.path.join("static", "uploads", "contest")
 os.makedirs(UPLOAD_CONTEST_DIR, exist_ok=True)
-SUPABASE_URL = os.environ.get("SUPABASE_URL")
-SUPABASE_KEY = os.environ.get("SUPABASE_KEY")
+
+SUPABASE_URL = (os.environ.get("SUPABASE_URL") or "").strip()
+SUPABASE_KEY = (
+    os.environ.get("SUPABASE_SERVICE_ROLE_KEY")
+    or os.environ.get("SUPABASE_KEY")
+    or ""
+).strip()
 supabase_client = create_client(SUPABASE_URL, SUPABASE_KEY) if SUPABASE_URL and SUPABASE_KEY else None
 
-def get_db_connection():
-    db_url = (os.environ.get("DATABASE_URL") or DATABASE_URL or "").strip()
-    if not db_url:
-        return None
-    parsed = urlparse(db_url)
+
+def _cf_http_request(url, method="GET", headers=None, body=None):
+    req_headers = dict(headers or {})
+    if body is not None and isinstance(body, str):
+        body_bytes = body.encode("utf-8")
+    elif isinstance(body, (bytes, bytearray)):
+        body_bytes = bytes(body)
+    else:
+        body_bytes = None
+
+    # 1. Cloudflare Workers / Pyodide native HTTP bridge
     try:
-        raw_conn = pg8000.dbapi.connect(
-            user=unquote(parsed.username or ""),
-            password=unquote(parsed.password or ""),
-            host=parsed.hostname,
-            port=parsed.port or 5432,
-            database=(parsed.path or "/postgres").lstrip("/"),
-            ssl_context=True,
-        )
-    except Exception as exc:
-        raise RuntimeError(f"PostgreSQL connection failed: {exc}") from exc
+        import asyncio
+        from pyodide.http import pyfetch
 
-    class DictCursor:
-        def __init__(self, cursor):
-            self._cursor = cursor
+        async def _run():
+            kwargs = {"method": method, "headers": req_headers}
+            if body is not None:
+                kwargs["body"] = body if isinstance(body, str) else body_bytes.decode("utf-8", errors="replace")
+            resp = await pyfetch(url, **kwargs)
+            text = await resp.string()
+            return resp.status, text
 
-        def __enter__(self):
-            return self
+        try:
+            loop = asyncio.get_event_loop()
+        except RuntimeError:
+            loop = asyncio.new_event_loop()
+            asyncio.set_event_loop(loop)
 
-        def __exit__(self, exc_type, exc, tb):
-            self._cursor.close()
+        return loop.run_until_complete(_run())
+    except ImportError:
+        pass
 
-        def _row_to_dict(self, row):
-            if row is None or not self._cursor.description:
-                return row
-            cols = [col[0] for col in self._cursor.description]
-            return dict(zip(cols, row))
-
-        def execute(self, operation, parameters=None):
-            if parameters is not None:
-                self._cursor.execute(operation, parameters)
-            else:
-                self._cursor.execute(operation)
-            return self
-
-        def fetchone(self):
-            return self._row_to_dict(self._cursor.fetchone())
-
-        def fetchall(self):
-            return [self._row_to_dict(r) for r in self._cursor.fetchall()]
-
-        def __getattr__(self, name):
-            return getattr(self._cursor, name)
-
-    class DictConnection:
-        def __init__(self, conn):
-            self._conn = conn
-
-        def __enter__(self):
-            return self
-
-        def __exit__(self, exc_type, exc, tb):
-            if exc_type:
-                self._conn.rollback()
-            else:
-                self._conn.commit()
-
-        def cursor(self):
-            return DictCursor(self._conn.cursor())
-
-        def __getattr__(self, name):
-            return getattr(self._conn, name)
-
-    return DictConnection(raw_conn)
-
-def init_db():
-    conn = get_db_connection()
-    if not conn:
-        return
-    try:
-        with conn:
-            with conn.cursor() as cur:
-                cur.execute("""
-                    CREATE TABLE IF NOT EXISTS harbor_members (
-                        id SERIAL PRIMARY KEY,
-                        username VARCHAR(80),
-                        first_name VARCHAR(80),
-                        last_name VARCHAR(80),
-                        caregiver_role VARCHAR(120),
-                        email VARCHAR(160) UNIQUE NOT NULL,
-                        password_hash TEXT NOT NULL,
-                        verification_code VARCHAR(10),
-                        email_verified BOOLEAN DEFAULT FALSE,
-                        is_approved BOOLEAN DEFAULT FALSE,
-                        is_admin BOOLEAN DEFAULT FALSE,
-                        bio TEXT,
-                        created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
-                    );
-                """)
-                cur.execute("ALTER TABLE harbor_members ADD COLUMN IF NOT EXISTS username VARCHAR(80);")
-                cur.execute("ALTER TABLE harbor_members ADD COLUMN IF NOT EXISTS first_name VARCHAR(80);")
-                cur.execute("ALTER TABLE harbor_members ADD COLUMN IF NOT EXISTS last_name VARCHAR(80);")
-                cur.execute("ALTER TABLE harbor_members ADD COLUMN IF NOT EXISTS caregiver_role VARCHAR(120);")
-                cur.execute("ALTER TABLE harbor_members ADD COLUMN IF NOT EXISTS verification_code VARCHAR(10);")
-                cur.execute("ALTER TABLE harbor_members ADD COLUMN IF NOT EXISTS email_verified BOOLEAN DEFAULT FALSE;")
-                cur.execute("ALTER TABLE harbor_members ADD COLUMN IF NOT EXISTS is_approved BOOLEAN DEFAULT FALSE;")
-                cur.execute("ALTER TABLE harbor_members ADD COLUMN IF NOT EXISTS is_admin BOOLEAN DEFAULT FALSE;")
-                cur.execute("ALTER TABLE harbor_members ADD COLUMN IF NOT EXISTS is_moderator BOOLEAN DEFAULT FALSE;")
-                cur.execute("ALTER TABLE harbor_members ADD COLUMN IF NOT EXISTS bio TEXT;")
-                cur.execute("ALTER TABLE harbor_members ALTER COLUMN display_name DROP NOT NULL;")
-               
-                cur.execute("""
-                    CREATE TABLE IF NOT EXISTS serious_wall_posts (
-                        id SERIAL PRIMARY KEY,
-                        category VARCHAR(80) NOT NULL,
-                        topic VARCHAR(200) NOT NULL,
-                        message TEXT NOT NULL,
-                        author_name VARCHAR(100) NOT NULL,
-                        created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
-                    );
-                """)
-                cur.execute("""
-                    CREATE TABLE IF NOT EXISTS serious_wall_replies (
-                        id SERIAL PRIMARY KEY,
-                        post_id INTEGER REFERENCES serious_wall_posts(id) ON DELETE CASCADE,
-                        author_name VARCHAR(100) NOT NULL,
-                        reply_text TEXT NOT NULL,
-                        created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
-                    );
-                """)
-                cur.execute("""
-                    CREATE TABLE IF NOT EXISTS harbor_contest_entries (
-                        id SERIAL PRIMARY KEY,
-                        week_key VARCHAR(20) NOT NULL,
-                        round_code VARCHAR(20) NOT NULL,
-                        caption VARCHAR(220) NOT NULL,
-                        author_name VARCHAR(100) NOT NULL,
-                        image_url TEXT NOT NULL,
-                        votes INTEGER DEFAULT 0,
-                        is_champion BOOLEAN DEFAULT FALSE,
-                        created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
-                    );
-                """)
-                cur.execute("""
-                    CREATE TABLE IF NOT EXISTS harbor_contest_daily_votes (
-                        id SERIAL PRIMARY KEY,
-                        week_key VARCHAR(20) NOT NULL,
-                        vote_date DATE NOT NULL DEFAULT CURRENT_DATE,
-                        voter_key VARCHAR(160) NOT NULL,
-                        entry_id INTEGER REFERENCES harbor_contest_entries(id) ON DELETE CASCADE,
-                        created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-                        UNIQUE(week_key, vote_date, voter_key)
-                    );
-                """)
-    except Exception as e:
-        print("DB init warning:", e)
-    finally:
-        if conn is not None:
-            conn.close()
+    # 2. Fallback for standard Python / local runs
+    req = urllib.request.Request(url, data=body_bytes, headers=req_headers, method=method)
+    with urllib.request.urlopen(req, timeout=10) as resp:
+        return resp.status, resp.read().decode("utf-8", errors="replace")
 
 
-try:
-    init_db()
-except Exception as e:
-    print("DB init skipped:", e)
+def supabase_rest(table, method="GET", params=None, payload=None, prefer=None):
+    base_url = (os.environ.get("SUPABASE_URL") or SUPABASE_URL or "").strip().rstrip("/")
+    api_key = (
+        os.environ.get("SUPABASE_SERVICE_ROLE_KEY")
+        or os.environ.get("SUPABASE_KEY")
+        or SUPABASE_KEY
+        or ""
+    ).strip()
+
+    if not base_url or not api_key:
+        raise RuntimeError("Database connection unavailable: missing SUPABASE_URL or SUPABASE_SERVICE_ROLE_KEY.")
+
+    url = f"{base_url}/rest/v1/{table}"
+    if params:
+        url = f"{url}?{urllib.parse.urlencode(params, safe='(),.*:')}"
+
+    headers = {
+        "apikey": api_key,
+        "Authorization": f"Bearer {api_key}",
+        "Content-Type": "application/json",
+        "Accept": "application/json",
+    }
+    if prefer:
+        headers["Prefer"] = prefer
+
+    body = json.dumps(payload) if payload is not None else None
+    status, text = _cf_http_request(url, method=method, headers=headers, body=body)
+    if not (200 <= status < 300):
+        raise RuntimeError(f"Supabase REST ({status}) on {table}: {text}")
+
+    if not text.strip():
+        return []
+    return json.loads(text)
+
 
 def send_harbor_email(to_email, subject, html_body):
     import re
-    import json
 
     plain_text = re.sub(r"<[^>]+>", " ", html_body)
     plain_text = re.sub(r"\s+", " ", plain_text).strip()
@@ -214,55 +131,23 @@ def send_harbor_email(to_email, subject, html_body):
             "User-Agent": "TheHarbor/1.0 (+https://shareyourwalk.com)",
         }
 
-        # 1. Cloudflare Workers / Pyodide native HTTP bridge
         try:
-            import asyncio
-            from pyodide.http import pyfetch
-
-            async def _cf_send():
-                resp = await pyfetch(
-                    "https://api.resend.com/emails",
-                    method="POST",
-                    headers=headers,
-                    body=payload,
-                )
-                text = await resp.string()
-                return resp.status, text
-
-            try:
-                loop = asyncio.get_event_loop()
-            except RuntimeError:
-                loop = asyncio.new_event_loop()
-                asyncio.set_event_loop(loop)
-
-            status, resp_text = loop.run_until_complete(_cf_send())
+            status, resp_text = _cf_http_request(
+                "https://api.resend.com/emails",
+                method="POST",
+                headers=headers,
+                body=payload,
+            )
             if 200 <= status < 300:
                 return True, None
             print(f"Resend API error ({status}): {resp_text}")
             return False, f"Resend ({status}): {resp_text}"
-        except ImportError:
-            pass
         except Exception as e:
-            print("Pyodide pyfetch Resend error:", e)
-            return False, str(e)
-
-        # 2. Fallback for standard Python environments
-        try:
-            import urllib.request
-            req = urllib.request.Request(
-                "https://api.resend.com/emails",
-                data=payload.encode("utf-8"),
-                headers=headers,
-                method="POST",
-            )
-            with urllib.request.urlopen(req, timeout=10) as resp:
-                if 200 <= resp.status < 300:
-                    return True, None
-        except Exception as e:
-            print("Resend urllib error:", e)
+            print("Resend send error:", e)
             return False, str(e)
 
     return False, "RESEND_API_KEY is not configured in Cloudflare environment variables."
+
 
 def get_mosaic_images():
     mosaic_dir = os.path.join(app.static_folder, "images", "mosaic")
@@ -294,55 +179,66 @@ def get_contest_schedule_context(now=None):
     }
 
 
-def tally_and_fetch_champion(conn, week_key, weekday):
-    with conn.cursor() as cur:
-        cur.execute("""
-            SELECT * FROM harbor_contest_entries
-            WHERE week_key = %s AND is_champion = TRUE
-            ORDER BY votes DESC, id ASC LIMIT 1;
-        """, (week_key,))
-        champ = cur.fetchone()
+def tally_and_fetch_champion(week_key, weekday):
+    champs = supabase_rest(
+        "harbor_contest_entries",
+        method="GET",
+        params={
+            "select": "*",
+            "week_key": f"eq.{week_key}",
+            "is_champion": "is.true",
+            "order": "votes.desc,id.asc",
+            "limit": "1",
+        },
+    )
+    if champs:
+        return champs[0]
 
-        if not champ and weekday in (5, 6):
-            cur.execute("""
-                SELECT * FROM harbor_contest_entries
-                WHERE week_key = %s
-                ORDER BY votes DESC, created_at ASC LIMIT 1;
-            """, (week_key,))
-            top_entry = cur.fetchone()
-            if top_entry:
-                cur.execute("""
-                    UPDATE harbor_contest_entries
-                    SET is_champion = TRUE
-                    WHERE id = %s RETURNING *;
-                """, (top_entry["id"],))
-                champ = cur.fetchone()
+    if weekday in (5, 6):
+        top_rows = supabase_rest(
+            "harbor_contest_entries",
+            method="GET",
+            params={
+                "select": "*",
+                "week_key": f"eq.{week_key}",
+                "order": "votes.desc,created_at.asc",
+                "limit": "1",
+            },
+        )
+        if top_rows:
+            top_id = top_rows[0]["id"]
+            updated = supabase_rest(
+                "harbor_contest_entries",
+                method="PATCH",
+                params={"id": f"eq.{top_id}"},
+                payload={"is_champion": True},
+                prefer="return=representation",
+            )
+            if updated:
+                return updated[0]
 
-        if not champ:
-            cur.execute("""
-                SELECT * FROM harbor_contest_entries
-                WHERE is_champion = TRUE
-                ORDER BY id DESC LIMIT 1;
-            """)
-            champ = cur.fetchone()
-
-        return dict(champ) if champ else None
+    fallback = supabase_rest(
+        "harbor_contest_entries",
+        method="GET",
+        params={
+            "select": "*",
+            "is_champion": "is.true",
+            "order": "id.desc",
+            "limit": "1",
+        },
+    )
+    return fallback[0] if fallback else None
 
 
 @app.route("/")
 def index():
     mosaic_images = get_mosaic_images()
     weekly_champion = None
-    conn = get_db_connection()
-    if conn:
-        try:
-            sched = get_contest_schedule_context()
-            weekly_champion = tally_and_fetch_champion(conn, sched["week_key"], sched["weekday"])
-            conn.commit()
-        except Exception as e:
-            print("Index champion lookup warning:", e)
-        finally:
-            conn.close()
+    try:
+        sched = get_contest_schedule_context()
+        weekly_champion = tally_and_fetch_champion(sched["week_key"], sched["weekday"])
+    except Exception as e:
+        print("Index champion lookup warning:", e)
     return render_template("index.html", mosaic_images=mosaic_images, weekly_champion=weekly_champion)
 
 
@@ -362,40 +258,47 @@ def register_send_code():
         return jsonify({"ok": False, "error": "Please complete all required fields (password 8+ characters)."}), 400
 
     code = f"{random.randint(100000, 999999)}"
-    conn = None
     try:
-        import hashlib
-        import secrets
-
         salt = secrets.token_hex(16)
         digest = hashlib.sha256(f"{salt}:{password}".encode("utf-8")).hexdigest()
         pw_hash = f"sha256${salt}${digest}"
 
-        init_db()
-        conn = get_db_connection()
-        if not conn:
-            return jsonify({"ok": False, "error": "Database connection unavailable."}), 500
+        rows = supabase_rest(
+            "harbor_members",
+            method="GET",
+            params={"select": "id,is_approved", "email": f"eq.{email}", "limit": "1"},
+        )
+        existing = rows[0] if rows else None
 
-        with conn:
-            with conn.cursor() as cur:
-                cur.execute("SELECT id, is_approved FROM harbor_members WHERE email = %s;", (email,))
-                existing = cur.fetchone()
-                if existing and existing.get("is_approved"):
-                    return jsonify({"ok": False, "error": "An approved account already exists for that email."}), 400
+        if existing and existing.get("is_approved"):
+            return jsonify({"ok": False, "error": "An approved account already exists for that email."}), 400
 
-                if existing:
-                    cur.execute("""
-                        UPDATE harbor_members
-                        SET username = %s, first_name = %s, last_name = %s,
-                            caregiver_role = %s, password_hash = %s, verification_code = %s, email_verified = FALSE
-                        WHERE email = %s;
-                    """, (username, first_name, last_name, caregiver_role, pw_hash, code, email))
-                else:
-                    cur.execute("""
-                        INSERT INTO harbor_members
-                            (username, first_name, last_name, caregiver_role, email, password_hash, verification_code, email_verified)
-                        VALUES (%s, %s, %s, %s, %s, %s, %s, FALSE);
-                    """, (username, first_name, last_name, caregiver_role, email, pw_hash, code))
+        record = {
+            "username": username,
+            "first_name": first_name,
+            "last_name": last_name,
+            "caregiver_role": caregiver_role,
+            "password_hash": pw_hash,
+            "verification_code": code,
+            "email_verified": False,
+        }
+
+        if existing:
+            supabase_rest(
+                "harbor_members",
+                method="PATCH",
+                params={"email": f"eq.{email}"},
+                payload=record,
+                prefer="return=minimal",
+            )
+        else:
+            record["email"] = email
+            supabase_rest(
+                "harbor_members",
+                method="POST",
+                payload=record,
+                prefer="return=minimal",
+            )
 
         sent, err_detail = send_harbor_email(
             email,
@@ -410,10 +313,6 @@ def register_send_code():
         return jsonify({"ok": True, "message": f"6-digit confirmation code sent to {email}!"})
     except Exception as e:
         return jsonify({"ok": False, "error": str(e)}), 500
-    finally:
-        if conn:
-            conn.close()  
-
 
 
 @app.route("/api/register/verify", methods=["POST"])
@@ -423,26 +322,25 @@ def register_verify():
     code = (data.get("code") or "").strip()
     bio = (data.get("bio") or "").strip()
 
-    conn = None
     try:
-        conn = get_db_connection()
-        if not conn:
-            return jsonify({"ok": False, "error": "Database connection unavailable."}), 500
+        rows = supabase_rest(
+            "harbor_members",
+            method="GET",
+            params={"select": "*", "email": f"eq.{email}", "limit": "1"},
+        )
+        member = rows[0] if rows else None
+        if not member:
+            return jsonify({"ok": False, "error": "No pending registration found for that email."}), 404
+        if (member.get("verification_code") or "") != code:
+            return jsonify({"ok": False, "error": "That 6-digit code does not match. Please double-check your email."}), 400
 
-        with conn:
-            with conn.cursor() as cur:
-                cur.execute("SELECT * FROM harbor_members WHERE email = %s;", (email,))
-                member = cur.fetchone()
-                if not member:
-                    return jsonify({"ok": False, "error": "No pending registration found for that email."}), 404
-                if (member.get("verification_code") or "") != code:
-                    return jsonify({"ok": False, "error": "That 6-digit code does not match. Please double-check your email."}), 400
-
-                cur.execute("""
-                    UPDATE harbor_members
-                    SET email_verified = TRUE, bio = %s, verification_code = NULL
-                    WHERE email = %s;
-                """, (bio, email))
+        supabase_rest(
+            "harbor_members",
+            method="PATCH",
+            params={"email": f"eq.{email}"},
+            payload={"email_verified": True, "bio": bio, "verification_code": None},
+            prefer="return=minimal",
+        )
 
         send_harbor_email(
             ADMIN_EMAIL,
@@ -455,10 +353,8 @@ def register_verify():
         return jsonify({"ok": True})
     except Exception as e:
         return jsonify({"ok": False, "error": str(e)}), 500
-    finally:
-        if conn:
-            conn.close()
-            
+
+
 @app.route("/api/login", methods=["POST"])
 def api_login():
     data = request.get_json(silent=True) or {}
@@ -471,7 +367,7 @@ def api_login():
     owner_aliases = ("ajann", "admin", "anthony", "asianmama_1", ADMIN_EMAIL.lower())
     mod_aliases = ("mod", "moderator", "harbormod")
 
-    # 1. Full Owner Fast-Path (Admin PIN 0722 or configured primary PIN)
+    # 1. Full Owner Fast-Path
     if login_id.lower() in owner_aliases and password in ADMIN_OWNER_PINS:
         session["member_id"] = 0
         session["display_name"] = "Anthony"
@@ -486,7 +382,7 @@ def api_login():
             "admin_role": "owner"
         })
 
-    # 2. Community Moderator Fast-Path (Moderator PIN 1234 — Verification & Community Q&A ONLY)
+    # 2. Community Moderator Fast-Path
     if (login_id.lower() in mod_aliases or login_id.lower() in owner_aliases) and password == ADMIN_PIN_SECONDARY:
         session["member_id"] = 0
         session["display_name"] = "Community Moderator"
@@ -501,23 +397,22 @@ def api_login():
             "admin_role": "moderator"
         })
 
-    conn = get_db_connection()
-    if not conn:
-        return jsonify({"ok": False, "error": "Database connection unavailable."}), 500
-
     try:
-        with conn.cursor() as cur:
-            cur.execute("""
-                SELECT * FROM harbor_members
-                WHERE LOWER(email) = LOWER(%s) OR LOWER(username) = LOWER(%s)
-                LIMIT 1;
-            """, (login_id, login_id))
-            member = cur.fetchone()
+        rows = supabase_rest(
+            "harbor_members",
+            method="GET",
+            params={
+                "select": "*",
+                "or": f"(email.ilike.{login_id},username.ilike.{login_id})",
+                "limit": "1",
+            },
+        )
+        member = rows[0] if rows else None
 
         if not member:
             return jsonify({"ok": False, "error": "Account not found."}), 401
 
-        is_owner = bool(member.get("is_admin")) or (member.get("email", "").lower() == ADMIN_EMAIL.lower()) or (login_id.lower() in owner_aliases)
+        is_owner = bool(member.get("is_admin")) or ((member.get("email") or "").lower() == ADMIN_EMAIL.lower()) or (login_id.lower() in owner_aliases)
         is_mod = bool(member.get("is_moderator")) or (login_id.lower() in mod_aliases)
 
         valid_pw = (
@@ -549,8 +444,6 @@ def api_login():
         })
     except Exception as e:
         return jsonify({"ok": False, "error": str(e)}), 500
-    finally:
-        conn.close()
 
 
 @app.route("/api/change-password", methods=["POST"])
@@ -565,24 +458,26 @@ def api_change_password():
     if len(new_pw) < 6:
         return jsonify({"ok": False, "error": "New password must be at least 6 characters."}), 400
 
-    conn = get_db_connection()
-    if not conn:
-        return jsonify({"ok": False, "error": "Database unavailable."}), 500
-
     try:
-        with conn:
-            with conn.cursor() as cur:
-                cur.execute("SELECT password_hash FROM harbor_members WHERE id = %s;", (member_id,))
-                row = cur.fetchone()
-                if not row or not check_password_hash(row["password_hash"], cur_pw):
-                    return jsonify({"ok": False, "error": "Current password is incorrect."}), 400
-                cur.execute(
-                    "UPDATE harbor_members SET password_hash = %s WHERE id = %s;",
-                  (generate_password_hash(new_pw, method="pbkdf2:sha256"), member_id)
-                )
+        rows = supabase_rest(
+            "harbor_members",
+            method="GET",
+            params={"select": "password_hash", "id": f"eq.{member_id}", "limit": "1"},
+        )
+        row = rows[0] if rows else None
+        if not row or not check_password_hash(row["password_hash"], cur_pw):
+            return jsonify({"ok": False, "error": "Current password is incorrect."}), 400
+
+        supabase_rest(
+            "harbor_members",
+            method="PATCH",
+            params={"id": f"eq.{member_id}"},
+            payload={"password_hash": generate_password_hash(new_pw, method="pbkdf2:sha256")},
+            prefer="return=minimal",
+        )
         return jsonify({"ok": True, "message": "Password updated successfully!"})
-    finally:
-        conn.close()
+    except Exception as e:
+        return jsonify({"ok": False, "error": str(e)}), 500
 
 
 # ---------------- ADMIN REVIEW ENDPOINTS ---------------- #
@@ -591,78 +486,84 @@ def api_change_password():
 def api_admin_members():
     if not session.get("is_admin"):
         return jsonify({"ok": False, "error": "Admin access required."}), 403
-    conn = get_db_connection()
-    if not conn:
-        return jsonify({"ok": True, "members": []})
     try:
-        with conn.cursor() as cur:
-            cur.execute("""
-                SELECT id, username, first_name, last_name, caregiver_role, email, bio, email_verified, created_at
-                FROM harbor_members
-                WHERE is_approved = FALSE
-                ORDER BY created_at DESC;
-            """)
-            members = [dict(r) for r in cur.fetchall()]
+        members = supabase_rest(
+            "harbor_members",
+            method="GET",
+            params={
+                "select": "id,username,first_name,last_name,caregiver_role,email,bio,email_verified,created_at",
+                "is_approved": "is.false",
+                "order": "created_at.desc",
+            },
+        )
         return jsonify({"ok": True, "members": members})
-    finally:
-        conn.close()
+    except Exception as e:
+        return jsonify({"ok": False, "error": str(e)}), 500
 
 
 @app.route("/api/admin/members/<int:member_id>/<action>", methods=["POST"])
 def api_admin_review_member(member_id, action):
     if not session.get("is_admin"):
         return jsonify({"ok": False, "error": "Admin access required."}), 403
-    conn = get_db_connection()
-    if not conn:
-        return jsonify({"ok": False, "error": "Database unavailable."}), 500
     try:
-        with conn:
-            with conn.cursor() as cur:
-                cur.execute("SELECT * FROM harbor_members WHERE id = %s;", (member_id,))
-                member = cur.fetchone()
-                if not member:
-                    return jsonify({"ok": False, "error": "Member not found."}), 404
+        rows = supabase_rest(
+            "harbor_members",
+            method="GET",
+            params={"select": "*", "id": f"eq.{member_id}", "limit": "1"},
+        )
+        member = rows[0] if rows else None
+        if not member:
+            return jsonify({"ok": False, "error": "Member not found."}), 404
 
-                if action == "approve":
-                    cur.execute("UPDATE harbor_members SET is_approved = TRUE WHERE id = %s;", (member_id,))
-                    send_harbor_email(
-                        member["email"],
-                        "Welcome to The Harbor — Your Membership is Approved!",
-                        f"<p>Hi {member.get('first_name')},</p>"
-                        f"<p>Welcome to <strong>The Harbor</strong>! Your membership has been approved. "
-                        f"You can now log in anytime at <a href='https://shareyourwalk.com'>shareyourwalk.com</a>.</p>"
-                    )
-                elif action == "decline":
-                    cur.execute("DELETE FROM harbor_members WHERE id = %s;", (member_id,))
-                else:
-                    return jsonify({"ok": False, "error": "Invalid action."}), 400
+        if action == "approve":
+            supabase_rest(
+                "harbor_members",
+                method="PATCH",
+                params={"id": f"eq.{member_id}"},
+                payload={"is_approved": True},
+                prefer="return=minimal",
+            )
+            send_harbor_email(
+                member["email"],
+                "Welcome to The Harbor — Your Membership is Approved!",
+                f"<p>Hi {member.get('first_name')},</p>"
+                f"<p>Welcome to <strong>The Harbor</strong>! Your membership has been approved. "
+                f"You can now log in anytime at <a href='https://shareyourwalk.com'>shareyourwalk.com</a>.</p>"
+            )
+        elif action == "decline":
+            supabase_rest(
+                "harbor_members",
+                method="DELETE",
+                params={"id": f"eq.{member_id}"},
+                prefer="return=minimal",
+            )
+        else:
+            return jsonify({"ok": False, "error": "Invalid action."}), 400
         return jsonify({"ok": True})
-    finally:
-        conn.close()
+    except Exception as e:
+        return jsonify({"ok": False, "error": str(e)}), 500
 
 
 # ---------------- WALL OF SERIOUSNESS ENDPOINTS ---------------- #
 
 @app.route("/api/wall", methods=["GET", "POST"])
 def api_serious_wall():
-    conn = get_db_connection()
-    if not conn:
-        return jsonify({"ok": True, "posts": []})
-
     if request.method == "GET":
         try:
-            with conn.cursor() as cur:
-                cur.execute("SELECT * FROM serious_wall_posts ORDER BY created_at DESC;")
-                posts = [dict(r) for r in cur.fetchall()]
-                for p in posts:
-                    cur.execute(
-                        "SELECT * FROM serious_wall_replies WHERE post_id = %s ORDER BY created_at ASC;",
-                        (p["id"],)
-                    )
-                    p["replies"] = [dict(rep) for rep in cur.fetchall()]
+            posts = supabase_rest(
+                "serious_wall_posts",
+                method="GET",
+                params={"select": "*", "order": "created_at.desc"},
+            )
+            for p in posts:
+                p["replies"] = supabase_rest(
+                    "serious_wall_replies",
+                    method="GET",
+                    params={"select": "*", "post_id": f"eq.{p['id']}", "order": "created_at.asc"},
+                )
             return jsonify({"ok": True, "posts": posts})
-        finally:
-            conn.close()
+        except Exception as e:
+            return jsonify({"ok": False, "error": str(e)}), 500
 
     data = request.get_json(silent=True) or {}
     category = (data.get("category") or "⏳ Time-Sensitive").strip()
@@ -671,20 +572,24 @@ def api_serious_wall():
     author_name = (data.get("author_name") or session.get("display_name") or "A Fellow Caregiver").strip()
 
     if not topic or not message:
-        conn.close()
         return jsonify({"ok": False, "error": "Headline and question are required."}), 400
 
     try:
-        with conn:
-            with conn.cursor() as cur:
-                cur.execute("""
-                    INSERT INTO serious_wall_posts (category, topic, message, author_name)
-                    VALUES (%s, %s, %s, %s) RETURNING id;
-                """, (category, topic, message, author_name))
-                new_id = cur.fetchone()["id"]
+        created = supabase_rest(
+            "serious_wall_posts",
+            method="POST",
+            payload={
+                "category": category,
+                "topic": topic,
+                "message": message,
+                "author_name": author_name,
+            },
+            prefer="return=representation",
+        )
+        new_id = created[0]["id"] if created else None
         return jsonify({"ok": True, "id": new_id})
-    finally:
-        conn.close()
+    except Exception as e:
+        return jsonify({"ok": False, "error": str(e)}), 500
 
 
 @app.route("/api/wall/<int:post_id>/reply", methods=["POST"])
@@ -695,33 +600,34 @@ def api_serious_wall_reply(post_id):
     if not reply_text:
         return jsonify({"ok": False, "error": "Reply cannot be empty."}), 400
 
-    conn = get_db_connection()
-    if not conn:
-        return jsonify({"ok": False, "error": "Database unavailable."}), 500
     try:
-        with conn:
-            with conn.cursor() as cur:
-                cur.execute("""
-                    INSERT INTO serious_wall_replies (post_id, author_name, reply_text)
-                    VALUES (%s, %s, %s);
-                """, (post_id, author_name, reply_text))
+        supabase_rest(
+            "serious_wall_replies",
+            method="POST",
+            payload={
+                "post_id": post_id,
+                "author_name": author_name,
+                "reply_text": reply_text,
+            },
+            prefer="return=minimal",
+        )
         return jsonify({"ok": True})
-    finally:
-        conn.close()
+    except Exception as e:
+        return jsonify({"ok": False, "error": str(e)}), 500
 
 
 @app.route("/api/wall/<int:post_id>", methods=["DELETE"])
 def api_serious_wall_delete(post_id):
-    conn = get_db_connection()
-    if not conn:
-        return jsonify({"ok": False, "error": "Database unavailable."}), 500
     try:
-        with conn:
-            with conn.cursor() as cur:
-                cur.execute("DELETE FROM serious_wall_posts WHERE id = %s;", (post_id,))
+        supabase_rest(
+            "serious_wall_posts",
+            method="DELETE",
+            params={"id": f"eq.{post_id}"},
+            prefer="return=minimal",
+        )
         return jsonify({"ok": True})
-    finally:
-        conn.close()
+    except Exception as e:
+        return jsonify({"ok": False, "error": str(e)}), 500
 
 
 # ---------------- CONTEST ENDPOINTS ---------------- #
@@ -730,66 +636,68 @@ def api_serious_wall_delete(post_id):
 def api_contest_state():
     sched = get_contest_schedule_context()
     voter_key = (request.args.get("voter_name") or session.get("display_name") or request.remote_addr or "guest").strip()
-    conn = get_db_connection()
-    if not conn:
-        return jsonify({
-            "ok": True,
-            "schedule": sched,
-            "tuesday_pick": None,
-            "thursday_pick": None,
-            "round_entries": [],
-            "voted_today": False,
-            "weekly_champion": None
-        })
-
     try:
-        weekly_champion = tally_and_fetch_champion(conn, sched["week_key"], sched["weekday"])
-        with conn.cursor() as cur:
-            cur.execute("""
-                SELECT * FROM harbor_contest_entries
-                WHERE week_key = %s
-                ORDER BY votes DESC, created_at DESC;
-            """, (sched["week_key"],))
-            round_entries = [dict(r) for r in cur.fetchall()]
+        weekly_champion = tally_and_fetch_champion(sched["week_key"], sched["weekday"])
+        round_entries = supabase_rest(
+            "harbor_contest_entries",
+            method="GET",
+            params={
+                "select": "*",
+                "week_key": f"eq.{sched['week_key']}",
+                "order": "votes.desc,created_at.desc",
+            },
+        )
 
-            cur.execute("""
-                SELECT * FROM harbor_contest_entries
-                WHERE week_key = %s AND round_code = 'TUE'
-                ORDER BY votes DESC, created_at ASC LIMIT 1;
-            """, (sched["week_key"],))
-            tue_row = cur.fetchone()
+        tue_rows = supabase_rest(
+            "harbor_contest_entries",
+            method="GET",
+            params={
+                "select": "*",
+                "week_key": f"eq.{sched['week_key']}",
+                "round_code": "eq.TUE",
+                "order": "votes.desc,created_at.asc",
+                "limit": "1",
+            },
+        )
+        tue_row = tue_rows[0] if tue_rows else (round_entries[0] if len(round_entries) >= 1 else None)
 
-            cur.execute("""
-                SELECT * FROM harbor_contest_entries
-                WHERE week_key = %s AND round_code = 'THU'
-                ORDER BY votes DESC, created_at ASC LIMIT 1;
-            """, (sched["week_key"],))
-            thu_row = cur.fetchone()
+        thu_rows = supabase_rest(
+            "harbor_contest_entries",
+            method="GET",
+            params={
+                "select": "*",
+                "week_key": f"eq.{sched['week_key']}",
+                "round_code": "eq.THU",
+                "order": "votes.desc,created_at.asc",
+                "limit": "1",
+            },
+        )
+        thu_row = thu_rows[0] if thu_rows else (round_entries[1] if len(round_entries) >= 2 else None)
 
-            if not tue_row and len(round_entries) >= 1:
-                tue_row = round_entries[0]
-            if not thu_row and len(round_entries) >= 2:
-                thu_row = round_entries[1]
+        vote_rows = supabase_rest(
+            "harbor_contest_daily_votes",
+            method="GET",
+            params={
+                "select": "id",
+                "week_key": f"eq.{sched['week_key']}",
+                "vote_date": f"eq.{sched['today_str']}",
+                "voter_key": f"eq.{voter_key}",
+                "limit": "1",
+            },
+        )
+        voted_today = bool(vote_rows)
 
-            cur.execute("""
-                SELECT id FROM harbor_contest_daily_votes
-                WHERE week_key = %s AND vote_date = CURRENT_DATE AND voter_key = %s
-                LIMIT 1;
-            """, (sched["week_key"], voter_key))
-            voted_today = bool(cur.fetchone())
-
-        conn.commit()
         return jsonify({
             "ok": True,
             "schedule": sched,
-            "tuesday_pick": dict(tue_row) if tue_row else None,
-            "thursday_pick": dict(thu_row) if thu_row else None,
+            "tuesday_pick": tue_row,
+            "thursday_pick": thu_row,
             "round_entries": round_entries,
             "voted_today": voted_today,
-            "weekly_champion": weekly_champion
+            "weekly_champion": weekly_champion,
         })
-    finally:
-        conn.close()
+    except Exception as e:
+        return jsonify({"ok": False, "error": str(e)}), 500
 
 
 @app.route("/api/contest/upload", methods=["POST"])
@@ -801,37 +709,44 @@ def api_contest_upload():
     if not photo or not photo.filename:
         return jsonify({"ok": False, "error": "Please select a photo to upload."}), 400
 
+    safe_name = secure_filename(photo.filename)
+    if not safe_name:
+        return jsonify({"ok": False, "error": "Invalid photo filename."}), 400
+
     sched = get_contest_schedule_context()
     round_code = "TUE" if sched["weekday"] in (6, 0, 1) else "THU"
-    if supabase_client:
-        file_bytes = photo.read()
-        content_type = photo.mimetype or "image/jpeg"
-        supabase_client.storage.from_("contest-uploads").upload(
-            path=safe_name,
-            file=file_bytes,
-            file_options={"content-type": content_type}
-        )
-        image_url = supabase_client.storage.from_("contest-uploads").get_public_url(safe_name)
-    else:
-        save_path = os.path.join(UPLOAD_CONTEST_DIR, safe_name)
-        photo.save(save_path)
-        image_url = f"/static/uploads/contest/{safe_name}"
-
-    conn = get_db_connection()
-    if not conn:
-        return jsonify({"ok": False, "error": "Database unavailable."}), 500
 
     try:
-        with conn:
-            with conn.cursor() as cur:
-                cur.execute("""
-                    INSERT INTO harbor_contest_entries (week_key, round_code, caption, author_name, image_url)
-                    VALUES (%s, %s, %s, %s, %s) RETURNING id;
-                """, (sched["week_key"], round_code, caption, author_name, image_url))
-                entry_id = cur.fetchone()["id"]
+        if supabase_client:
+            file_bytes = photo.read()
+            content_type = photo.mimetype or "image/jpeg"
+            supabase_client.storage.from_("contest-uploads").upload(
+                path=safe_name,
+                file=file_bytes,
+                file_options={"content-type": content_type},
+            )
+            image_url = supabase_client.storage.from_("contest-uploads").get_public_url(safe_name)
+        else:
+            save_path = os.path.join(UPLOAD_CONTEST_DIR, safe_name)
+            photo.save(save_path)
+            image_url = f"/static/uploads/contest/{safe_name}"
+
+        created = supabase_rest(
+            "harbor_contest_entries",
+            method="POST",
+            payload={
+                "week_key": sched["week_key"],
+                "round_code": round_code,
+                "caption": caption,
+                "author_name": author_name,
+                "image_url": image_url,
+            },
+            prefer="return=representation",
+        )
+        entry_id = created[0]["id"] if created else None
         return jsonify({"ok": True, "id": entry_id, "round_code": round_code})
-    finally:
-        conn.close()
+    except Exception as e:
+        return jsonify({"ok": False, "error": str(e)}), 500
 
 
 @app.route("/api/contest/vote", methods=["POST"])
@@ -844,29 +759,53 @@ def api_contest_vote():
         return jsonify({"ok": False, "error": "Missing entry ID."}), 400
 
     sched = get_contest_schedule_context()
-    conn = get_db_connection()
-    if not conn:
-        return jsonify({"ok": False, "error": "Database unavailable."}), 500
-
     try:
-        with conn:
-            with conn.cursor() as cur:
-                cur.execute("""
-                    INSERT INTO harbor_contest_daily_votes (week_key, vote_date, voter_key, entry_id)
-                    VALUES (%s, CURRENT_DATE, %s, %s)
-                    ON CONFLICT (week_key, vote_date, voter_key) DO NOTHING
-                    RETURNING id;
-                """, (sched["week_key"], voter_name, entry_id))
-                inserted = cur.fetchone()
-                if not inserted:
-                    return jsonify({
-                        "ok": False,
-                        "error": "You already cast today's vote! Come back tomorrow to vote again before Saturday's final tally."
-                    }), 400
-                cur.execute("UPDATE harbor_contest_entries SET votes = votes + 1 WHERE id = %s;", (entry_id,))
+        existing_votes = supabase_rest(
+            "harbor_contest_daily_votes",
+            method="GET",
+            params={
+                "select": "id",
+                "week_key": f"eq.{sched['week_key']}",
+                "vote_date": f"eq.{sched['today_str']}",
+                "voter_key": f"eq.{voter_name}",
+                "limit": "1",
+            },
+        )
+        if existing_votes:
+            return jsonify({
+                "ok": False,
+                "error": "You already cast today's vote! Come back tomorrow to vote again before Saturday's final tally.",
+            }), 400
+
+        supabase_rest(
+            "harbor_contest_daily_votes",
+            method="POST",
+            payload={
+                "week_key": sched["week_key"],
+                "vote_date": sched["today_str"],
+                "voter_key": voter_name,
+                "entry_id": entry_id,
+            },
+            prefer="return=minimal",
+        )
+
+        entry_rows = supabase_rest(
+            "harbor_contest_entries",
+            method="GET",
+            params={"select": "votes", "id": f"eq.{entry_id}", "limit": "1"},
+        )
+        current_votes = (entry_rows[0].get("votes") or 0) if entry_rows else 0
+        supabase_rest(
+            "harbor_contest_entries",
+            method="PATCH",
+            params={"id": f"eq.{entry_id}"},
+            payload={"votes": current_votes + 1},
+            prefer="return=minimal",
+        )
+
         return jsonify({"ok": True})
-    finally:
-        conn.close()
+    except Exception as e:
+        return jsonify({"ok": False, "error": str(e)}), 500
 
 
 if __name__ == "__main__":
