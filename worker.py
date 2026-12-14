@@ -1,6 +1,6 @@
 import os
 import workers
-from workers import WorkerEntrypoint, wsgi
+from workers import wsgi
 from app import app
 
 
@@ -66,8 +66,7 @@ def _sync_all_env_sources(environ=None, entry_env=None):
                 if cleaned is not None:
                     os.environ[key] = cleaned
 
-    for attr_name in ("env",):
-        _copy_env_bindings(getattr(workers, attr_name, None))
+    _copy_env_bindings(getattr(workers, "env", None))
 
     present_keys = [
         k for k in ("SUPABASE_URL", "SUPABASE_SERVICE_ROLE_KEY", "SUPABASE_KEY", "RESEND_API_KEY")
@@ -84,10 +83,4 @@ def sync_cloudflare_env(wsgi_app):
     return middleware
 
 
-_wsgi_entrypoint = wsgi.entrypoint(sync_cloudflare_env(app))
-
-
-class Default(WorkerEntrypoint):
-    async def fetch(self, request):
-        _sync_all_env_sources(entry_env=getattr(self, "env", None))
-        return await _wsgi_entrypoint.fetch(request)
+Default = wsgi.entrypoint(sync_cloudflare_env(app))
