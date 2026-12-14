@@ -83,4 +83,10 @@ def sync_cloudflare_env(wsgi_app):
     return middleware
 
 
-Default = wsgi.entrypoint(sync_cloudflare_env(app))
+_wsgi_entrypoint = wsgi.entrypoint(sync_cloudflare_env(app))
+
+
+class Default(_wsgi_entrypoint):
+    async def fetch(self, request):
+        _sync_all_env_sources(entry_env=getattr(self, "env", None))
+        return await super().fetch(request)
