@@ -14,7 +14,7 @@ from werkzeug.security import check_password_hash, generate_password_hash
 from werkzeug.utils import secure_filename
 
 app = Flask(__name__)
-app.secret_key = os.environ.get("SECRET_KEY") or secrets.token_hex(32)
+app.secret_key = os.environ.get("SECRET_KEY") or "the-harbor-fallback-secret-key"
 app.config["SEND_FILE_MAX_AGE_DEFAULT"] = 86400
 
 SMTP_EMAIL = (
