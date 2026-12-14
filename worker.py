@@ -1,4 +1,5 @@
 import os
+import workers
 from workers import wsgi
 from app import app
 
@@ -7,7 +8,6 @@ def _to_clean_str(val):
     if val is None or callable(val):
         return None
     try:
-        # Handle Pyodide JsProxy / string-like values safely
         s = str(val.to_py() if hasattr(val, "to_py") else val)
     except Exception:
         try:
@@ -22,7 +22,6 @@ def _copy_env_bindings(cf_env):
     if cf_env is None:
         return
 
-    # 1. Read Cloudflare JS proxy bindings via Object.keys()
     try:
         from js import Object
         for key in Object.keys(cf_env):
@@ -35,7 +34,6 @@ def _copy_env_bindings(cf_env):
     except Exception:
         pass
 
-    # 2. Fallback for standard Python dict / attributes
     try:
         keys = cf_env.keys() if isinstance(cf_env, dict) else dir(cf_env)
     except Exception:
@@ -56,18 +54,21 @@ def _copy_env_bindings(cf_env):
 
 def sync_cloudflare_env(wsgi_app):
     def middleware(environ, start_response):
-        for env_key in ("workers.env", "cloudflare.env", "env"):
-            if isinstance(environ, dict) and env_key in environ:
-                _copy_env_bindings(environ[env_key])
-
         if isinstance(environ, dict):
+            print("WSGI environ keys:", sorted(list(environ.keys())))
+            for env_key in ("workers.env", "cloudflare.env", "env"):
+                if env_key in environ:
+                    _copy_env_bindings(environ[env_key])
+
             for key, val in environ.items():
                 if isinstance(key, str) and key.isupper():
                     cleaned = _to_clean_str(val)
                     if cleaned is not None:
                         os.environ[key] = cleaned
 
-        # Helpful diagnostic line showing presence only (never values)
+        for attr_name in ("env",):
+            _copy_env_bindings(getattr(workers, attr_name, None))
+
         present_keys = [
             k for k in ("SUPABASE_URL", "SUPABASE_SERVICE_ROLE_KEY", "SUPABASE_KEY", "RESEND_API_KEY")
             if (os.environ.get(k) or "").strip()
