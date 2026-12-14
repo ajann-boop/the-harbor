@@ -6,3 +6,6 @@ compatibility_flags = ["python_workers"]
 [assets]
 directory = "./static"
 binding = "ASSETS"
+
+[observability]
+enabled = true
