@@ -312,8 +312,8 @@ def register_send_code():
         400,
     )
 
-code = f"{random.randint(100000, 999999)}"
-   try:
+code = f"{random.randint(100000, 999999)}" 
+try:
       pw_hash = generate_password_hash(password, method="pbkdf2:sha256")
       rows = supabase_rest(
           "harbor_members",
