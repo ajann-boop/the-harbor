@@ -314,9 +314,7 @@ def register_send_code():
 
   code = f"{random.randint(100000, 999999)}"
   try:
-    salt = secrets.token_hex(16)
-    digest = hashlib.sha256(f"{salt}:{password}".encode("utf-8")).hexdigest()
-    pw_hash = f"sha256${salt}${digest}"
+  pw_hash = generate_password_hash(password, method="pbkdf2:sha256")
 
     rows = supabase_rest(
         "harbor_members",
