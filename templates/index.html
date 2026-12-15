@@ -1267,9 +1267,9 @@ body.stationary-page .members-anchor-btn {
                 </button>
 
                 <div style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 10px; margin-top: 14px; font-size: 0.88rem;">
-                    <a href="#" onclick="openChangePwModal(); return false;" style="color: #94a3b8; text-decoration: underline;">
-                        Forgot / Change Password?
-                    </a>
+                   <a href="#" onclick="openForgotPwModal(); return false;" style="color: #94a3b8; text-decoration: underline;">
+                       Forgot Password?
+                   </a>
                     <a href="#" onclick="switchView('becomeMemberView'); return false;" style="color: #5eead4; font-weight: 700; text-decoration: underline;">
                         Not a member? Join here
                     </a>
@@ -2161,7 +2161,33 @@ body.stationary-page .members-anchor-btn {
             </div>
         </form>
     </div>
+    <!-- Forgot Password Email Recovery Modal -->
+    <div id="forgotPwModal" style="display:none; position:fixed; inset:0; background:rgba(0,0,0,0.45); backdrop-filter: blur(6px); z-index:9999; align-items:center; justify-content:center;">
+      <div style="background:rgba(22,32,42,0.88); border:1px solid rgba(255,255,255,0.28); border-radius:14px; padding:24px; width:90%; max-width:390px; color:#f4f6f8; backdrop-filter:blur(16px);">
+        <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:10px;">
+            <h3 style="margin:0; color:#5eead4;">Reset Forgotten Password</h3>
+            <button type="button" onclick="closeForgotPwModal()" style="background:none; border:none; color:#94a3b8; font-size:1.4rem; cursor:pointer;">&times;</button>
+        </div>
+        <p style="font-size:0.82rem; color:#cbd5e1; margin:0 0 12px; line-height:1.4;">
+            Enter your account email to receive a 6-digit recovery code.
+        </p>
+        <input id="forgotEmailInput" type="email" placeholder="Your account email" autocomplete="email" style="width:100%; padding:10px; margin-bottom:10px; border-radius:8px; border:1px solid #334155; background:rgba(15,23,42,0.55); color:#fff; box-sizing:border-box;">
+        <button type="button" id="sendForgotCodeBtn" onclick="sendForgotPwCode()" style="width:100%; padding:9px 14px; margin-bottom:12px; border-radius:8px; background:#38bdf8; color:#0f172a; font-weight:700; border:none; cursor:pointer;">
+            ✉️ Send 6-Digit Reset Code
+        </button>
 
+        <div id="forgotResetStep2" style="display:none; border-top:1px solid rgba(255,255,255,0.16); padding-top:12px;">
+            <input id="forgotCodeInput" type="text" maxlength="6" placeholder="6-digit code from email" style="width:100%; padding:10px; margin-bottom:10px; border-radius:8px; border:1px solid #334155; background:rgba(15,23,42,0.55); color:#fff; letter-spacing:0.2em; font-weight:700; box-sizing:border-box;">
+            <input id="forgotNewPwInput" type="password" placeholder="New password (8+ characters)" autocomplete="new-password" style="width:100%; padding:10px; margin-bottom:10px; border-radius:8px; border:1px solid #334155; background:rgba(15,23,42,0.55); color:#fff; box-sizing:border-box;">
+            <input id="forgotConfirmPwInput" type="password" placeholder="Confirm new password" autocomplete="new-password" style="width:100%; padding:10px; margin-bottom:10px; border-radius:8px; border:1px solid #334155; background:rgba(15,23,42,0.55); color:#fff; box-sizing:border-box;">
+            <button type="button" id="confirmForgotResetBtn" onclick="submitForgotPwReset()" style="width:100%; padding:9px 14px; border-radius:8px; background:#2dd4bf; color:#0f172a; font-weight:700; border:none; cursor:pointer;">
+                Reset Password
+            </button>
+        </div>
+
+        <p id="forgotStatusMsg" style="font-size:0.84rem; margin:10px 0 0; min-height:1.2em; color:#fde047;"></p>
+    </div>
+</div>
     <script>
         function toggleLearnMode(mode) {
             const readPanel = document.getElementById('learnReadPanel');
@@ -3498,7 +3524,106 @@ body.stationary-page .members-anchor-btn {
                 setTimeout(closeChangePwModal, 1100);
             } catch (e) { status.style.color = '#f87171'; status.textContent = 'Network error. Please try again.'; }
         }
+        function openForgotPwModal() {
+    const modal = document.getElementById('forgotPwModal');
+    const loginEmail = (document.getElementById('harborLoginUser')?.value || '').trim();
+    const emailInput = document.getElementById('forgotEmailInput');
+    if (emailInput && loginEmail.includes('@')) emailInput.value = loginEmail;
+    document.getElementById('forgotCodeInput').value = '';
+    document.getElementById('forgotNewPwInput').value = '';
+    document.getElementById('forgotConfirmPwInput').value = '';
+    document.getElementById('forgotStatusMsg').textContent = '';
+    document.getElementById('forgotResetStep2').style.display = 'none';
+    if (modal) modal.style.display = 'flex';
+}
 
+function closeForgotPwModal() {
+    const modal = document.getElementById('forgotPwModal');
+    if (modal) modal.style.display = 'none';
+}
+
+async function sendForgotPwCode() {
+    const email = (document.getElementById('forgotEmailInput').value || '').trim();
+    const status = document.getElementById('forgotStatusMsg');
+    const btn = document.getElementById('sendForgotCodeBtn');
+    if (!email) {
+        status.style.color = '#fda4af';
+        status.textContent = 'Please enter your email address.';
+        return;
+    }
+    btn.disabled = true;
+    btn.textContent = 'Sending...';
+    try {
+        const res = await fetch('/api/forgot-password/send-code', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ email })
+        });
+        const data = await res.json();
+        if (!res.ok || !data.ok) {
+            status.style.color = '#fda4af';
+            status.textContent = data.error || 'Could not send reset code.';
+            return;
+        }
+        status.style.color = '#86efac';
+        status.textContent = data.message || 'Check your email for your 6-digit reset code.';
+        document.getElementById('forgotResetStep2').style.display = 'block';
+    } catch (e) {
+        status.style.color = '#fda4af';
+        status.textContent = 'Error: ' + e.message;
+    } finally {
+        btn.disabled = false;
+        btn.textContent = '✉️ Send 6-Digit Reset Code';
+    }
+}
+
+async function submitForgotPwReset() {
+    const email = (document.getElementById('forgotEmailInput').value || '').trim();
+    const code = (document.getElementById('forgotCodeInput').value || '').trim();
+    const newPw = document.getElementById('forgotNewPwInput').value || '';
+    const confirmPw = document.getElementById('forgotConfirmPwInput').value || '';
+    const status = document.getElementById('forgotStatusMsg');
+    const btn = document.getElementById('confirmForgotResetBtn');
+
+    if (!code || newPw.length < 8) {
+        status.style.color = '#fda4af';
+        status.textContent = 'Enter the 6-digit code and a new password (8+ characters).';
+        return;
+    }
+    if (newPw !== confirmPw) {
+        status.style.color = '#fda4af';
+        status.textContent = 'New passwords do not match.';
+        return;
+    }
+    btn.disabled = true;
+    btn.textContent = 'Resetting...';
+    try {
+        const res = await fetch('/api/forgot-password/reset', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ email, code, new_password: newPw })
+        });
+        const data = await res.json();
+        if (!res.ok || !data.ok) {
+            status.style.color = '#fda4af';
+            status.textContent = data.error || 'Password reset failed.';
+            return;
+        }
+        status.style.color = '#86efac';
+        status.textContent = data.message || 'Password reset! You can now log in.';
+        setTimeout(() => {
+            closeForgotPwModal();
+            const loginUser = document.getElementById('harborLoginUser');
+            if (loginUser) loginUser.value = email;
+        }, 1200);
+    } catch (e) {
+        status.style.color = '#fda4af';
+        status.textContent = 'Error: ' + e.message;
+    } finally {
+        btn.disabled = false;
+        btn.textContent = 'Reset Password';
+    }
+}
         function escapeHtmlSafe(str) {
             return String(str || '').replace(/[&<>"']/g, m => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[m]));
         }
