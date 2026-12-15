@@ -293,96 +293,91 @@ def index():
 
 @app.route("/api/register/send-code", methods=["POST"])
 def register_send_code():
-  data = request.get_json(silent=True) or {}
-  username = (data.get("username") or "").strip()
-  first_name = (data.get("first_name") or "").strip()
-  last_name = (data.get("last_name") or "").strip()
-  caregiver_role = (data.get("caregiver_role") or "").strip()
-  email = (data.get("email") or "").strip().lower()
-  password = data.get("password") or ""
-
-  if not first_name or not last_name or not email or len(password) < 8:
-    return (
-        jsonify({
-            "ok": False,
-            "error": (
-                "Please complete all required fields (password 8+ characters)."
+    data = request.get_json(silent=True) or {}
+    username = (data.get("username") or "").strip()
+    first_name = (data.get("first_name") or "").strip()
+    last_name = (data.get("last_name") or "").strip()
+    caregiver_role = (data.get("caregiver_role") or "").strip()
+    email = (data.get("email") or "").strip().lower()
+    password = data.get("password") or ""
+    if not first_name or not last_name or not email or len(password) < 8:
+        return (
+            jsonify(
+                {
+                    "ok": False,
+                    "error": "Please complete all required fields (password 8+ characters).",
+                }
             ),
-        }),
-        400,
-    )
-
- code = f"{random.randint(100000, 999999)}" 
- try:
-      pw_hash = generate_password_hash(password, method="pbkdf2:sha256")
-      rows = supabase_rest(
-          "harbor_members",
-          method="GET",
-          params={
-              "select": "id,is_approved",
-              "email": f"eq.{email}",
-              "limit": "1",
-          },
-      ),
-      existing = rows[0] if rows else None
-
-   if existing and existing.get("is_approved"):
-      return (
-          jsonify({
-              "ok": False,
-              "error": "An approved account already exists for that email.",
-          }),
-          400,
-      )
-
-    record = {
-        "username": username,
-        "first_name": first_name,
-        "last_name": last_name,
-        "caregiver_role": caregiver_role,
-        "password_hash": pw_hash,
-        "verification_code": code,
-        "email_verified": False,
-    }
-
-    if existing:
-      supabase_rest(
-          "harbor_members",
-          method="PATCH",
-          params={"email": f"eq.{email}"},
-          payload=record,
-          prefer="return=minimal",
-      )
-    else:
-      record["email"] = email
-      supabase_rest(
-          "harbor_members",
-          method="POST",
-          payload=record,
-          prefer="return=minimal",
-      )
-
-    sent, err_detail = send_harbor_email(
-        email,
-        "The Harbor — Your 6-Digit Confirmation Code",
-        f"<p>Hi {first_name},</p><p>Your confirmation code for <strong>The Harbor</strong> is:</p>"
-        f"<h2 style='letter-spacing:4px; color:#0d9488;'>{code}</h2>"
-        f"<p>Enter this code on the registration screen to complete your application.</p>",
-    )
-    if not sent:
-      return (
-          jsonify({
-              "ok": False,
-              "error": f"Could not send confirmation email: {err_detail}",
-          }),
-          500,
-      )
-
-    return jsonify(
-        {"ok": True, "message": f"6-digit confirmation code sent to {email}!"}
-    )
-  except Exception as e:
-    return jsonify({"ok": False, "error": str(e)}), 500
+            400,
+        )
+    code = f"{random.randint(100000, 999999)}"
+    try:
+        pw_hash = generate_password_hash(password, method="pbkdf2:sha256")
+        rows = supabase_rest(
+            "harbor_members",
+            method="GET",
+            params={
+                "select": "id,is_approved",
+                "email": f"eq.{email}",
+                "limit": "1",
+            },
+        )
+        existing = rows[0] if rows else None
+        if existing and existing.get("is_approved"):
+            return (
+                jsonify(
+                    {
+                        "ok": False,
+                        "error": "An approved account already exists for that email.",
+                    }
+                ),
+                400,
+            )
+        record = {
+            "username": username,
+            "first_name": first_name,
+            "last_name": last_name,
+            "caregiver_role": caregiver_role,
+            "password_hash": pw_hash,
+            "verification_code": code,
+            "email_verified": False,
+        }
+        if existing:
+            supabase_rest(
+                "harbor_members",
+                method="PATCH",
+                params={"email": f"eq.{email}"},
+                payload=record,
+                prefer="return=minimal",
+            )
+        else:
+            record["email"] = email
+            supabase_rest(
+                "harbor_members",
+                method="POST",
+                payload=record,
+                prefer="return=minimal",
+            )
+        sent, err_detail = send_harbor_email(
+            email,
+            "The Harbor — Your 6-Digit Confirmation Code",
+            f"<p>Hi {first_name},</p><p>Your confirmation code for <strong>The Harbor</strong> is:</p>"
+            f"<h2 style='letter-spacing:4px; color:#0d9488;'>{code}</h2>"
+            f"<p>Enter this code on the registration screen to complete your application.</p>",
+        )
+        if not sent:
+            return (
+                jsonify(
+                    {
+                        "ok": False,
+                        "error": f"Could not send confirmation email: {err_detail}",
+                    }
+                ),
+                500,
+            )
+        return jsonify({"ok": True, "message": f"6-digit confirmation code sent to {email}!"})
+    except Exception as e:
+        return jsonify({"ok": False, "error": str(e)}), 500
 
 
 @app.route("/api/register/verify", methods=["POST"])
