@@ -324,10 +324,9 @@ try:
               "limit": "1",
           },
       ),
-    )
-    existing = rows[0] if rows else None
+      existing = rows[0] if rows else None
 
-    if existing and existing.get("is_approved"):
+   if existing and existing.get("is_approved"):
       return (
           jsonify({
               "ok": False,
