@@ -590,44 +590,145 @@ def api_change_password():
         ),
         401,
     )
-
   data = request.get_json(silent=True) or {}
   cur_pw = data.get("current_password") or ""
   new_pw = data.get("new_password") or ""
   if len(new_pw) < 6:
     return (
-        jsonify({
-            "ok": False,
-            "error": "New password must be at least 6 characters.",
-        }),
+        jsonify(
+            {"ok": False, "error": "New password must be at least 6 characters."}
+        ),
         400,
     )
-
   try:
     rows = supabase_rest(
         "harbor_members",
         method="GET",
-        params={"select": "password_hash", "id": f"eq.{member_id}", "limit": "1"},
+        params={
+            "select": "password_hash",
+            "id": f"eq.{member_id}",
+            "limit": "1",
+        },
     )
     row = rows[0] if rows else None
-    if not row or not check_password_hash(row["password_hash"], cur_pw):
+    if not row or not verify_member_password(
+        row.get("password_hash") or "", cur_pw
+    ):
       return (
           jsonify({"ok": False, "error": "Current password is incorrect."}),
           400,
       )
-
     supabase_rest(
         "harbor_members",
         method="PATCH",
         params={"id": f"eq.{member_id}"},
-        payload={
-            "password_hash": generate_password_hash(
-                new_pw, method="pbkdf2:sha256"
-            )
-        },
+        payload={"password_hash": hash_member_password(new_pw)},
         prefer="return=minimal",
     )
     return jsonify({"ok": True, "message": "Password updated successfully!"})
+  except Exception as e:
+    return jsonify({"ok": False, "error": str(e)}), 500
+
+
+@app.route("/api/forgot-password/send-code", methods=["POST"])
+def api_forgot_password_send_code():
+  data = request.get_json(silent=True) or {}
+  email = (data.get("email") or "").strip().lower()
+  if not email:
+    return (
+        jsonify({"ok": False, "error": "Please enter your email address."}),
+        400,
+    )
+  code = f"{random.randint(100000, 999999)}"
+  try:
+    rows = supabase_rest(
+        "harbor_members",
+        method="GET",
+        params={"select": "id,first_name", "email": f"eq.{email}", "limit": "1"},
+    )
+    member = rows[0] if rows else None
+    if member:
+      supabase_rest(
+          "harbor_members",
+          method="PATCH",
+          params={"id": f"eq.{member['id']}"},
+          payload={"verification_code": code},
+          prefer="return=minimal",
+      )
+      first_name = member.get("first_name") or "Friend"
+      sent, err_detail = send_harbor_email(
+          email,
+          "The Harbor — Your Password Reset Code",
+          f"<p>Hi {first_name},</p><p>Your password reset code for <strong>The Harbor</strong> is:</p>"
+          f"<h2 style='letter-spacing:4px; color:#0d9488;'>{code}</h2>"
+          "<p>Enter this code on the sign-in screen to set a new password.</p>",
+      )
+      if not sent:
+        return (
+            jsonify({
+                "ok": False,
+                "error": f"Could not send reset email: {err_detail}",
+            }),
+            500,
+        )
+    return jsonify({
+        "ok": True,
+        "message": (
+            "If an account exists for that email, a 6-digit reset code has been"
+            " sent."
+        ),
+    })
+  except Exception as e:
+    return jsonify({"ok": False, "error": str(e)}), 500
+
+
+@app.route("/api/forgot-password/reset", methods=["POST"])
+def api_forgot_password_reset():
+  data = request.get_json(silent=True) or {}
+  email = (data.get("email") or "").strip().lower()
+  code = (data.get("code") or "").strip()
+  new_pw = data.get("new_password") or ""
+  if not email or not code or len(new_pw) < 8:
+    return (
+        jsonify({
+            "ok": False,
+            "error": (
+                "Enter your email, 6-digit code, and a new password (8+"
+                " characters)."
+            ),
+        }),
+        400,
+    )
+  try:
+    rows = supabase_rest(
+        "harbor_members",
+        method="GET",
+        params={
+            "select": "id,verification_code",
+            "email": f"eq.{email}",
+            "limit": "1",
+        },
+    )
+    member = rows[0] if rows else None
+    if not member or (member.get("verification_code") or "") != code:
+      return (
+          jsonify({"ok": False, "error": "Invalid or expired reset code."}),
+          400,
+      )
+    supabase_rest(
+        "harbor_members",
+        method="PATCH",
+        params={"id": f"eq.{member['id']}"},
+        payload={
+            "password_hash": hash_member_password(new_pw),
+            "verification_code": None,
+        },
+        prefer="return=minimal",
+    )
+    return jsonify({
+        "ok": True,
+        "message": "Password reset! You can now log in with your new password.",
+    })
   except Exception as e:
     return jsonify({"ok": False, "error": str(e)}), 500
 
