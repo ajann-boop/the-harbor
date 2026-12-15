@@ -1,6 +1,7 @@
 import asyncio
 import datetime
 import hashlib
+import hmac
 import json
 import os
 import random
@@ -16,6 +17,27 @@ from werkzeug.utils import secure_filename
 app = Flask(__name__)
 app.secret_key = os.environ.get("SECRET_KEY") or "the-harbor-fallback-secret-key"
 app.config["SEND_FILE_MAX_AGE_DEFAULT"] = 86400
+
+
+def hash_member_password(password: str) -> str:
+    salt = secrets.token_hex(16)
+    digest = hashlib.sha256(f"{salt}:{password}".encode("utf-8")).hexdigest()
+    return f"sha256${salt}${digest}"
+
+
+def verify_member_password(stored_hash: str, password: str) -> bool:
+    if not stored_hash or not password:
+        return False
+    if stored_hash.startswith("sha256$"):
+        parts = stored_hash.split("$", 2)
+        if len(parts) != 3:
+            return False
+        _, salt, expected_digest = parts
+        actual_digest = hashlib.sha256(f"{salt}:{password}".encode("utf-8")).hexdigest()
+        return hmac.compare_digest(actual_digest, expected_digest)
+    if stored_hash.startswith("pbkdf2:") and hasattr(hashlib, "pbkdf2_hmac"):
+        return check_password_hash(stored_hash, password)
+    return False
 
 SMTP_EMAIL = (
     os.environ.get("SMTP_EMAIL")
@@ -312,7 +334,7 @@ def register_send_code():
         )
     code = f"{random.randint(100000, 999999)}"
     try:
-        pw_hash = generate_password_hash(password, method="pbkdf2:sha256")
+        pw_hash =hash_member_password(password)  #  generate_password_hash(password, method="pbkdf2:sha256")
         rows = supabase_rest(
             "harbor_members",
             method="GET",
@@ -513,7 +535,7 @@ def api_login():
     )
 
     valid_pw = (
-        check_password_hash(member["password_hash"], password)
+        verify_member_password(member["password_hash"], password)  # check_password_hash(member["password_hash"], password)
         or (is_owner and password in ADMIN_OWNER_PINS)
         or ((is_owner or is_mod) and password == ADMIN_PIN_SECONDARY)
     )
